@@ -16,6 +16,7 @@ public:
     grpc::Status MasterHeartbeat(grpc::ServerContext*, const gpu::lb::v1::MasterHeartbeatRequest*, gpu::lb::v1::MasterHeartbeatResponse*) override;
     grpc::Status ReportResources(grpc::ServerContext*, const gpu::lb::v1::ResourceReportRequest*, gpu::lb::v1::ResourceReportResponse*) override;
     grpc::Status ReportTaskCompletion(grpc::ServerContext*, const gpu::lb::v1::ReportTaskCompletionRequest*, gpu::lb::v1::ReportTaskCompletionResponse*) override;
+    grpc::Status ReportTaskRejection(grpc::ServerContext*, const gpu::lb::v1::ReportTaskRejectionRequest*, gpu::lb::v1::ReportTaskRejectionResponse*) override;
     grpc::Status SubmitSubtasks(grpc::ServerContext*, const gpu::lb::v1::SubmitSubtasksRequest*, gpu::lb::v1::SubmitSubtasksResponse*) override;
 private:
     void dispatchLoop();

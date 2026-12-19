@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgpu_protocol.a CMakeFiles/gpu_protocol.dir/generated/gpu_lb.pb.cc.o CMakeFiles/gpu_protocol.dir/generated/gpu_lb.grpc.pb.cc.o
+/usr/bin/ranlib libgpu_protocol.a

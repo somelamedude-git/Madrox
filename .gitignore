@@ -1,1 +1,3 @@
+/.vscode
 gpu-load-balancer/build
+gpu-load-balancer/.env

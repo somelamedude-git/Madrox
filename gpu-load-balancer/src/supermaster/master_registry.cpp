@@ -14,8 +14,11 @@ bool MasterRegistry::registerMaster(const gpu::lb::v1::MasterInfo& info,
     record.last_heartbeat_sequence = 0;
     record.last_resource_sequence = 0;
     auto reservations = store_.masterReservations(info.master_id());
-    record.reserved_slots = reservations.first;
-    record.reserved_memory_bytes = reservations.second;
+    record.reserved_slots = reservations.slots;
+    record.reserved_memory_bytes = reservations.gpu_memory_bytes;
+    record.reserved_cpu_cores = reservations.cpu_cores;
+    record.reserved_ram_bytes = reservations.ram_bytes;
+    record.gpu_reservations = store_.gpuReservations(info.master_id());
     record.info.set_status(gpu::lb::v1::NODE_STATUS_AVAILABLE);
     message = "registered";
     return true;
@@ -48,7 +51,16 @@ bool MasterRegistry::updateResources(const gpu::lb::v1::ResourceReportRequest& r
     rec.info.set_available_gpu_memory_bytes(r.available_gpu_memory_bytes());
     rec.info.set_average_gpu_utilization(r.average_gpu_utilization());
     rec.info.set_connected_clients(r.connected_clients());
-    rec.info.set_status(r.connected_clients() ? gpu::lb::v1::NODE_STATUS_AVAILABLE : gpu::lb::v1::NODE_STATUS_UNAVAILABLE);
+    rec.info.clear_gpus();
+    for (const auto& gpu : r.gpus()) *rec.info.add_gpus() = gpu;
+    rec.info.set_total_cpu_cores(r.total_cpu_cores());
+    rec.info.set_available_cpu_cores(r.available_cpu_cores());
+    rec.info.set_total_ram_bytes(r.total_ram_bytes());
+    rec.info.set_available_ram_bytes(r.available_ram_bytes());
+    rec.gpu_reservations = store_.gpuReservations(r.master_id());
+    rec.info.set_status(r.available_slots() ? gpu::lb::v1::NODE_STATUS_AVAILABLE
+        : r.connected_clients() ? gpu::lb::v1::NODE_STATUS_BUSY
+                                : gpu::lb::v1::NODE_STATUS_UNAVAILABLE);
     return true;
 }
 
@@ -75,23 +87,60 @@ std::vector<MasterRecord> MasterRegistry::snapshot() const {
     return out;
 }
 
-bool MasterRegistry::reserve(const std::string& id, uint32_t slots, uint64_t memory) {
+bool MasterRegistry::reserve(const std::string& id, uint32_t slots, uint64_t memory,
+                            uint32_t cpuCores, uint64_t ramBytes,
+                            const std::string& gpuClientId, const std::string& gpuDeviceId) {
     std::lock_guard lock(mutex_);
     auto it = masters_.find(id);
     if (it == masters_.end()) return false;
     auto& r = it->second;
-    if (r.info.available_slots() < r.reserved_slots + slots ||
-        r.info.available_gpu_memory_bytes() < r.reserved_memory_bytes + memory) return false;
+    if (r.info.status() != gpu::lb::v1::NODE_STATUS_AVAILABLE || slots != 1) return false;
+    if (r.reserved_slots > r.info.available_slots() ||
+        slots > r.info.available_slots() - r.reserved_slots) return false;
+    if (r.reserved_memory_bytes > r.info.available_gpu_memory_bytes() ||
+        memory > r.info.available_gpu_memory_bytes() - r.reserved_memory_bytes) return false;
+    if (r.reserved_cpu_cores > r.info.available_cpu_cores() ||
+        cpuCores > r.info.available_cpu_cores() - r.reserved_cpu_cores) return false;
+    if (r.reserved_ram_bytes > r.info.available_ram_bytes() ||
+        ramBytes > r.info.available_ram_bytes() - r.reserved_ram_bytes) return false;
+    bool deviceFound = false;
+    const auto key = gpuClientId + "\n" + gpuDeviceId;
+    for (const auto& gpu : r.info.gpus()) {
+        if (gpu.client_id() != gpuClientId || gpu.device_id() != gpuDeviceId) continue;
+        deviceFound = true;
+        const auto reserved = r.gpu_reservations[key];
+        if (!gpu.free_memory_bytes() || reserved.slots >= 1 ||
+            reserved.gpu_memory_bytes > gpu.free_memory_bytes() ||
+            memory > gpu.free_memory_bytes() - reserved.gpu_memory_bytes) return false;
+        break;
+    }
+    if (!deviceFound) return false;
     r.reserved_slots += slots;
     r.reserved_memory_bytes += memory;
+    r.reserved_cpu_cores += cpuCores;
+    r.reserved_ram_bytes += ramBytes;
+    r.gpu_reservations[key].slots += slots;
+    r.gpu_reservations[key].gpu_memory_bytes += memory;
     return true;
 }
 
-void MasterRegistry::release(const std::string& id, uint32_t slots, uint64_t memory) {
+void MasterRegistry::release(const std::string& id, uint32_t slots, uint64_t memory,
+                             uint32_t cpuCores, uint64_t ramBytes,
+                             const std::string& gpuClientId, const std::string& gpuDeviceId) {
     std::lock_guard lock(mutex_);
     auto it = masters_.find(id);
     if (it == masters_.end()) return;
     auto& r = it->second;
     r.reserved_slots = slots > r.reserved_slots ? 0 : r.reserved_slots - slots;
     r.reserved_memory_bytes = memory > r.reserved_memory_bytes ? 0 : r.reserved_memory_bytes - memory;
+    r.reserved_cpu_cores = cpuCores > r.reserved_cpu_cores ? 0 : r.reserved_cpu_cores - cpuCores;
+    r.reserved_ram_bytes = ramBytes > r.reserved_ram_bytes ? 0 : r.reserved_ram_bytes - ramBytes;
+    const auto key = gpuClientId + "\n" + gpuDeviceId;
+    auto gpu = r.gpu_reservations.find(key);
+    if (gpu != r.gpu_reservations.end()) {
+        gpu->second.slots = slots > gpu->second.slots ? 0 : gpu->second.slots - slots;
+        gpu->second.gpu_memory_bytes = memory > gpu->second.gpu_memory_bytes
+            ? 0 : gpu->second.gpu_memory_bytes - memory;
+        if (!gpu->second.slots && !gpu->second.gpu_memory_bytes) r.gpu_reservations.erase(gpu);
+    }
 }

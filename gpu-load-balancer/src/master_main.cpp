@@ -27,7 +27,14 @@ int main(int argc, char** argv) {
     ClientManager clients;
     TaskQueue tasks;
     ResourceManager resources(clients);
-    MasterServiceImpl service(clients, tasks);
+    SupermasterReporter reporter(master_id, listen_address, region, supermaster_address, resources);
+    MasterServiceImpl service(clients, tasks, master_id,
+        [&](const gpu::lb::v1::ReportTaskCompletionRequest& request) {
+            return reporter.reportCompletion(request);
+        },
+        [&](const gpu::lb::v1::ReportTaskRejectionRequest& request) {
+            return reporter.reportRejection(request);
+        });
 
     grpc::ServerBuilder builder;
     builder.AddListeningPort(listen_address, grpc::InsecureServerCredentials());
@@ -40,8 +47,6 @@ int main(int argc, char** argv) {
 
     std::cout << "Master " << master_id << " listening on " << listen_address << '\n';
 
-    const auto endpoint = listen_address;
-    SupermasterReporter reporter(master_id, endpoint, region, supermaster_address, resources);
     if (!reporter.start()) {
         server->Shutdown();
         return 1;
@@ -53,6 +58,7 @@ int main(int argc, char** argv) {
         while (running) {
             std::this_thread::sleep_for(std::chrono::seconds(2));
             clients.expireClients(std::chrono::seconds(15));
+            service.reapExpiredTasks();
         }
     });
 

@@ -3,7 +3,7 @@ JOBS := $(shell nproc)
 DOCKER_COMPOSE := docker compose
 ENV_FILE := .env
 
-.PHONY: all configure build clean rebuild docker-up docker-down docker-status docker-logs check-env run-supermaster run-master-1 run-master-2 run-client-1 run-client-2 submit-task
+.PHONY: all configure build test clean rebuild docker-up docker-down docker-status docker-logs check-env run-supermaster run-master-1 run-master-2 run-client-1 run-client-2 submit-task
 
 all: build
 
@@ -15,6 +15,9 @@ configure:
 
 build: configure
 	cmake --build $(BUILD_DIR) -j$(JOBS)
+
+test: build
+	ctest --test-dir $(BUILD_DIR) --output-on-failure
 
 clean:
 	rm -rf $(BUILD_DIR)

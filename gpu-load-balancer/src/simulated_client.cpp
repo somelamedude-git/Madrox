@@ -26,6 +26,7 @@ int main(int argc, char** argv) {
     client->set_hostname(client_id);
     client->set_region(region);
     client->set_cpu_cores(8);
+    client->set_available_cpu_cores(8);
     client->set_total_ram_bytes(16ULL * 1024 * 1024 * 1024);
     client->set_available_ram_bytes(12ULL * 1024 * 1024 * 1024);
     client->set_status(gpu::lb::v1::NODE_STATUS_AVAILABLE);
@@ -56,6 +57,9 @@ int main(int argc, char** argv) {
         heartbeat.set_sequence_number(++sequence);
         heartbeat.set_timestamp_ms(nowMs());
         heartbeat.set_status(gpu::lb::v1::NODE_STATUS_AVAILABLE);
+        *heartbeat.add_gpus() = *gpu;
+        heartbeat.set_available_cpu_cores(8);
+        heartbeat.set_available_ram_bytes(12ULL * 1024 * 1024 * 1024);
         gpu::lb::v1::ClientHeartbeatResponse heartbeat_response;
         grpc::ClientContext heartbeat_context;
         auto heartbeat_status = stub->ClientHeartbeat(&heartbeat_context, heartbeat, &heartbeat_response);
@@ -84,7 +88,14 @@ int main(int argc, char** argv) {
             ack.set_accepted(true);
             gpu::lb::v1::AcknowledgeTaskResponse ack_response;
             grpc::ClientContext ack_context;
-            stub->AcknowledgeTask(&ack_context, ack, &ack_response);
+            auto ack_status = stub->AcknowledgeTask(&ack_context, ack, &ack_response);
+            if (!ack_status.ok() || !ack_response.accepted()) {
+                std::cerr << "[GPU Client " << client_id << "] task acknowledgement failed for "
+                          << task_id << ": "
+                          << (ack_status.ok() ? ack_response.message() : ack_status.error_message())
+                          << '\n';
+                continue;
+            }
 
             std::this_thread::sleep_for(std::chrono::seconds(2));
 
@@ -95,8 +106,15 @@ int main(int argc, char** argv) {
             result.set_execution_time_ms(2000);
             gpu::lb::v1::SubmitTaskResultResponse result_response;
             grpc::ClientContext result_context;
-            stub->SubmitTaskResult(&result_context, result, &result_response);
-            std::cout << client_id << " completed task " << task_id << '\n';
+            auto result_status = stub->SubmitTaskResult(&result_context, result, &result_response);
+            if (!result_status.ok() || !result_response.accepted()) {
+                std::cerr << "[GPU Client " << client_id << "] result submission pending for "
+                          << task_id << ": "
+                          << (result_status.ok() ? result_response.message() : result_status.error_message())
+                          << '\n';
+            } else {
+                std::cout << client_id << " completed task " << task_id << '\n';
+            }
         }
         std::this_thread::sleep_for(std::chrono::seconds(3));
     }

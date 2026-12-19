@@ -1,2 +1,5 @@
 /build/
 .env
+
+master-outbox-*.pb
+master-outbox-*.pb.tmp

@@ -24,6 +24,7 @@ enum TaskStatus {
     TASK_STATUS_RUNNING = 3;
     TASK_STATUS_COMPLETED = 4;
     TASK_STATUS_FAILED = 5;
+    TASK_STATUS_REJECTED = 6;
 }
 
 enum AssignmentStatus {
@@ -58,6 +59,7 @@ message GPUDevice {
 
     ComputeBackend backend = 8;
     double utilization_percent = 9;
+    string client_id = 10;
 }
 
 // ------------------------------------------
@@ -76,6 +78,7 @@ message ClientInfo {
     uint64 available_ram_bytes = 7;
 
     NodeStatus status = 8;
+    uint32 available_cpu_cores = 9;
 }
 
 // ------------------------------------------
@@ -97,6 +100,11 @@ message MasterInfo {
 
     uint32 connected_clients = 9;
     NodeStatus status = 10;
+    repeated GPUDevice gpus = 11;
+    uint32 total_cpu_cores = 12;
+    uint32 available_cpu_cores = 13;
+    uint64 total_ram_bytes = 14;
+    uint64 available_ram_bytes = 15;
 }
 
 // ------------------------------------------
@@ -154,6 +162,12 @@ message ResourceReportRequest {
 
     uint32 connected_clients = 9;
     uint64 timestamp_ms = 10;
+
+    repeated GPUDevice gpus = 11;
+    uint32 total_cpu_cores = 12;
+    uint32 available_cpu_cores = 13;
+    uint64 total_ram_bytes = 14;
+    uint64 available_ram_bytes = 15;
 }
 
 message ResourceReportResponse {
@@ -194,6 +208,10 @@ message Subtask {
     uint64 payload_size_bytes = 7;
 
     uint64 estimated_execution_time_ms = 8;
+
+    string assigned_gpu_client_id = 9;
+    string assigned_gpu_device_id = 10;
+    string assignment_id = 11;
 }
 
 // ------------------------------------------
@@ -249,6 +267,9 @@ message ClientHeartbeatRequest {
     uint64 sequence_number = 2;
     uint64 timestamp_ms = 3;
     NodeStatus status = 4;
+    repeated GPUDevice gpus = 5;
+    uint32 available_cpu_cores = 6;
+    uint64 available_ram_bytes = 7;
 }
 
 message ClientHeartbeatResponse {
@@ -330,6 +351,41 @@ message ReportTaskCompletionResponse {
     string message = 2;
 }
 
+message ReportTaskRejectionRequest {
+    string master_id = 1;
+    string task_id = 2;
+    string reason = 3;
+    string assignment_id = 4;
+}
+
+message ReportTaskRejectionResponse {
+    bool accepted = 1;
+    string message = 2;
+}
+
+message GetAssignmentStatusRequest {
+    string master_id = 1;
+    string task_id = 2;
+    string assignment_id = 3;
+}
+
+message GetAssignmentStatusResponse {
+    bool found = 1;
+    TaskStatus status = 2;
+    string message = 3;
+}
+
+message PendingMasterEvent {
+    oneof event {
+        ReportTaskCompletionRequest completion = 1;
+        ReportTaskRejectionRequest rejection = 2;
+    }
+}
+
+message MasterEventOutbox {
+    repeated PendingMasterEvent events = 1;
+}
+
 // ------------------------------------------
 // RPC SERVICES
 // ------------------------------------------
@@ -359,6 +415,9 @@ service SupermasterService {
 
     rpc ReportTaskCompletion(ReportTaskCompletionRequest)
         returns (ReportTaskCompletionResponse);
+
+    rpc ReportTaskRejection(ReportTaskRejectionRequest)
+        returns (ReportTaskRejectionResponse);
 }
 
 service MasterService {
@@ -380,4 +439,7 @@ service MasterService {
 
     rpc SubmitTaskResult(SubmitTaskResultRequest)
         returns (SubmitTaskResultResponse);
+
+    rpc GetAssignmentStatus(GetAssignmentStatusRequest)
+        returns (GetAssignmentStatusResponse);
 }

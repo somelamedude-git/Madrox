@@ -1,0 +1,2 @@
+/usr/bin/ar qc libmaster_core.a CMakeFiles/master_core.dir/src/client_manager.cpp.o CMakeFiles/master_core.dir/src/task_queue.cpp.o CMakeFiles/master_core.dir/src/resource_manager.cpp.o CMakeFiles/master_core.dir/src/master_service.cpp.o CMakeFiles/master_core.dir/src/supermaster_reporter.cpp.o CMakeFiles/master_core.dir/src/durable_outbox.cpp.o
+/usr/bin/ranlib libmaster_core.a

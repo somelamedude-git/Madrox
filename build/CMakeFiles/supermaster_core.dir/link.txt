@@ -1,0 +1,2 @@
+/usr/bin/ar qc libsupermaster_core.a CMakeFiles/supermaster_core.dir/src/supermaster/master_registry.cpp.o CMakeFiles/supermaster_core.dir/src/supermaster/master_health_tracker.cpp.o CMakeFiles/supermaster_core.dir/src/supermaster/resource_tracker.cpp.o CMakeFiles/supermaster_core.dir/src/supermaster/subtask_queue.cpp.o CMakeFiles/supermaster_core.dir/src/supermaster/master_selector.cpp.o CMakeFiles/supermaster_core.dir/src/supermaster/supermaster_service.cpp.o CMakeFiles/supermaster_core.dir/src/supermaster/storage/postgres_store.cpp.o
+/usr/bin/ranlib libsupermaster_core.a

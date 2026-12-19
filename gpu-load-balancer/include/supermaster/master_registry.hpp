@@ -16,6 +16,9 @@ struct MasterRecord {
     uint64_t last_resource_sequence = 0;
     uint32_t reserved_slots = 0;
     uint64_t reserved_memory_bytes = 0;
+    uint32_t reserved_cpu_cores = 0;
+    uint64_t reserved_ram_bytes = 0;
+    std::unordered_map<std::string, ResourceReservation> gpu_reservations;
 };
 
 class MasterRegistry {
@@ -27,8 +30,10 @@ public:
     bool markUnavailable(const std::string&);
     std::optional<MasterRecord> get(const std::string&) const;
     std::vector<MasterRecord> snapshot() const;
-    bool reserve(const std::string&, uint32_t, uint64_t);
-    void release(const std::string&, uint32_t, uint64_t);
+    bool reserve(const std::string&, uint32_t, uint64_t, uint32_t, uint64_t,
+                 const std::string&, const std::string&);
+    void release(const std::string&, uint32_t, uint64_t, uint32_t, uint64_t,
+                 const std::string&, const std::string&);
 private:
     PostgresStore& store_;
     mutable std::mutex mutex_;

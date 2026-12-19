@@ -2,6 +2,7 @@
 #include "master/supermaster_reporter.hpp"
 #include <chrono>
 #include <iostream>
+#include <cstdlib>
 
 namespace {
 uint64_t nowMs() {
@@ -13,7 +14,11 @@ uint64_t nowMs() {
 SupermasterReporter::SupermasterReporter(std::string master_id, std::string endpoint,
     std::string region, std::string supermaster_address, ResourceManager& resources)
     : master_id_(std::move(master_id)), endpoint_(std::move(endpoint)), region_(std::move(region)),
-      supermaster_address_(std::move(supermaster_address)), resources_(resources) {}
+      supermaster_address_(std::move(supermaster_address)), resources_(resources),
+      outbox_([](const std::string& id) {
+          const char* configured = std::getenv("GPU_LB_OUTBOX_PATH");
+          return configured && *configured ? std::string(configured) : "master-outbox-" + id + ".pb";
+      }(master_id_)) {}
 
 SupermasterReporter::~SupermasterReporter() { stop(); }
 
@@ -34,6 +39,10 @@ bool SupermasterReporter::start() {
         return false;
     }
     lease_id_ = response.lease_id();
+    if (!outbox_.load()) {
+        std::cerr << "[Master " << master_id_ << "] completion outbox is corrupt; refusing to overwrite it\n";
+        return false;
+    }
     if (response.heartbeat_interval_ms()) heartbeat_interval_ms_ = response.heartbeat_interval_ms();
     running_ = true;
     thread_ = std::thread(&SupermasterReporter::run, this);
@@ -46,10 +55,55 @@ void SupermasterReporter::stop() {
     if (thread_.joinable()) thread_.join();
 }
 
+
+bool SupermasterReporter::sendEvent(const gpu::lb::v1::PendingMasterEvent& event) {
+    if (!stub_) return false;
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(5));
+    if (event.has_completion()) {
+        gpu::lb::v1::ReportTaskCompletionResponse response;
+        auto status = stub_->ReportTaskCompletion(&context, event.completion(), &response);
+        return status.ok() && response.accepted();
+    }
+    if (event.has_rejection()) {
+        gpu::lb::v1::ReportTaskRejectionResponse response;
+        auto status = stub_->ReportTaskRejection(&context, event.rejection(), &response);
+        return status.ok() && response.accepted();
+    }
+    return true;
+}
+
+bool SupermasterReporter::reportCompletion(
+    const gpu::lb::v1::ReportTaskCompletionRequest& request) {
+    gpu::lb::v1::PendingMasterEvent event;
+    *event.mutable_completion() = request;
+    if (sendEvent(event)) return true;
+    const bool persisted = outbox_.push(event);
+    if (!persisted) std::cerr << "[Master " << master_id_ << "] failed to persist completion outbox\n";
+    return persisted;
+}
+
+bool SupermasterReporter::reportRejection(
+    const gpu::lb::v1::ReportTaskRejectionRequest& request) {
+    gpu::lb::v1::PendingMasterEvent event;
+    *event.mutable_rejection() = request;
+    if (sendEvent(event)) return true;
+    const bool persisted = outbox_.push(event);
+    if (!persisted) std::cerr << "[Master " << master_id_ << "] failed to persist rejection outbox\n";
+    return persisted;
+}
+
+void SupermasterReporter::retryPendingEvents() {
+    for (const auto& event : outbox_.snapshot()) {
+        if (sendEvent(event)) outbox_.acknowledge(event);
+    }
+}
+
 void SupermasterReporter::run() {
     while (running_) {
         std::this_thread::sleep_for(std::chrono::milliseconds(heartbeat_interval_ms_));
         if (!running_) break;
+        retryPendingEvents();
 
         gpu::lb::v1::MasterHeartbeatRequest heartbeat;
         heartbeat.set_master_id(master_id_);
@@ -82,6 +136,11 @@ void SupermasterReporter::run() {
         report.set_average_gpu_utilization(info.average_gpu_utilization());
         report.set_connected_clients(info.connected_clients());
         report.set_timestamp_ms(nowMs());
+        for (const auto& gpu : info.gpus()) *report.add_gpus() = gpu;
+        report.set_total_cpu_cores(info.total_cpu_cores());
+        report.set_available_cpu_cores(info.available_cpu_cores());
+        report.set_total_ram_bytes(info.total_ram_bytes());
+        report.set_available_ram_bytes(info.available_ram_bytes());
 
         gpu::lb::v1::ResourceReportResponse report_response;
         grpc::ClientContext report_context;
